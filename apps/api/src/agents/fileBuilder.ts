@@ -1,9 +1,9 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AppBlueprint, AppModel, LayoutIntent } from "@monora/core";
 import { createEmptyAppModel } from "@monora/core";
 import { applyChanges } from "@monora/gate";
-import { generateNextApp, renderThemeCss } from "@monora/codegen";
+import { generateNextApp, renderLayoutTsx, renderThemeCss } from "@monora/codegen";
 import { blueprintToChanges, renderStandalonePageFile } from "./blueprintToChanges.js";
 import type { AnalyzedPrompt } from "./promptAnalyzer.js";
 import {
@@ -107,6 +107,45 @@ export function buildAdditivePagesFromBlueprint(
   const routes = listPageRoutes(outputDir);
   syncNavbarLinks(outputDir, routes);
   return stubModelFromRoutes(projectId, siteName, routes);
+}
+
+/** Restore template shell (Tailwind globals + layout) after code agent scaffold. */
+export function restoreScaffoldShell(
+  outputDir: string,
+  appName: string,
+  layoutIntent?: LayoutIntent,
+): void {
+  const theme: AppModel["theme"] = {
+    primary: layoutIntent?.colors.primary ?? "#2563eb",
+    font: "Inter, system-ui, sans-serif",
+    radius: "12px",
+    background: layoutIntent?.colors.background,
+    text: layoutIntent?.colors.text,
+  };
+  patchThemeInFiles(outputDir, theme);
+  writeLightLayout(outputDir, appName || "Site", theme);
+}
+
+/** Force light-only layout — no ThemeProvider / system dark mode. */
+export function writeLightLayout(
+  outputDir: string,
+  appName: string,
+  theme?: Partial<AppModel["theme"]>,
+): void {
+  const stub = createEmptyAppModel("temp", appName || "Site");
+  if (theme) stub.theme = { ...stub.theme, ...theme };
+  writeFileSync(join(outputDir, "app/layout.tsx"), renderLayoutTsx(stub), "utf8");
+}
+
+/** Strip ThemeProvider/dark mode from apps the code agent may have left in place. */
+export function normalizeLightShell(outputDir: string, appName?: string): void {
+  const layoutPath = join(outputDir, "app/layout.tsx");
+  if (!existsSync(layoutPath)) return;
+  const src = readFileSync(layoutPath, "utf8");
+  if (!/ThemeProvider|theme-provider|suppressHydrationWarning/.test(src)) return;
+  const name = appName || readSiteName(outputDir);
+  writeLightLayout(outputDir, name, readThemeFromDir(outputDir));
+  console.log("[shell] normalized layout to light-only");
 }
 
 /** Theme-only patch on globals.css — no AppModel merge. */

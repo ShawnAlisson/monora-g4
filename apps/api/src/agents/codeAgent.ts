@@ -1,7 +1,9 @@
 import type { LayoutIntent, PipelineEvent } from "@monora/core";
 import { buildUserContent, cerebrasChat, type ChatMessage } from "../llm/cerebras.js";
+import { parseColorFromPrompt } from "./promptEdits.js";
 import { applyFilePatches, type FilePatch } from "./buildFixCodegen.js";
-import { isProtectedPatchPath, sanitizeAppSources } from "./codeSanitize.js";
+import { isProtectedPatchPath, isScaffoldPagePatch, sanitizeAppSources } from "./codeSanitize.js";
+import { restoreScaffoldShell, normalizeLightShell } from "./fileBuilder.js";
 import { ensureLinkedPages } from "../preview/fileOps.js";
 import { gatherMemoryFileContext, indexProjectSources } from "../memory/fileContext.js";
 
@@ -41,20 +43,43 @@ Rules:
 4. Only import @/components/ui/button and @/components/ui/card — no toast, input, textarea, or other shadcn components
 5. For new pages, create app/<route>/page.tsx; update nav links in the same patch batch
 6. Fulfill the user's request precisely — hero text, colors, layout, new sections, etc.
-7. patches must be non-empty when the user asked for a change`;
+7. patches must be non-empty when the user asked for a change
+8. Use bg-background / text-foreground theme tokens — never text-black or bg-white on wrappers (breaks button contrast)`;
 
 const SCAFFOLD_CORE_SYSTEM = `You are Monora Code Agent building the CORE of a new Next.js 15 website.
 
-Output JSON patches for EXACTLY these files (no others in this step):
-1. app/globals.css — theme colors as CSS variables
-2. app/layout.tsx — root layout, metadata, font
-3. app/page.tsx — polished home page matching the user's vision
+Output JSON patches for ONLY app/page.tsx — the home page.
 
-Stack: App Router, React 19, Tailwind. Only @/components/ui/button and @/components/ui/card exist. Use next/link for nav links.
-Keep each file concise but complete. Valid TypeScript + JSX. No toast, input, or textarea components.
+Do NOT patch app/globals.css or app/layout.tsx (Monora restores those with Tailwind).
 
-Output: { "label": "Built …", "patches": [{ "relativePath": "...", "content": "full file" }] }
-Maximum 3 patches. Do not create sub-routes yet — link to "#" or in-page sections if needed.`;
+Stack: App Router, React 19, Tailwind utility classes. Only @/components/ui/button and @/components/ui/card exist. Use next/link for nav links.
+You MAY use native HTML elements (input, select, textarea, table) styled with Tailwind classes.
+Valid TypeScript + JSX. No toast shadcn components.
+
+Output: { "label": "Built …", "patches": [{ "relativePath": "app/page.tsx", "content": "full file" }] }
+Single patch only. Do not create sub-routes yet — link to "#" or in-page sections if needed.`;
+
+const SKETCH_SCAFFOLD_CORE_SYSTEM = `You are Monora Code Agent building a site from a WHITEBOARD SKETCH or wireframe.
+
+CRITICAL: Reproduce the sketch layout — NOT a generic marketing landing page with a big hero.
+Patch ONLY app/page.tsx. Do NOT patch app/globals.css or app/layout.tsx.
+
+Layout rules for app/page.tsx:
+- If hierarchy mentions sidebar: use flex with a left sidebar nav + scrollable main area
+- If hierarchy mentions top header/nav bar: implement it with links matching sketch labels
+- Render EVERY section from the design brief on this page (use section headings matching sketch labels)
+- "table" sections → HTML table with realistic column headers from the brief
+- "form" sections → labeled inputs + submit button (native elements + Tailwind classes)
+- "grid" sections → card grid with sample names/data from the sketch context
+- Include a simple calendar month grid if the brief mentions calendar
+- Internal-tool aesthetic: compact, functional, white/light background — like the whiteboard
+
+Stack: App Router, React 19, Tailwind utility classes. Only @/components/ui/button and @/components/ui/card from shadcn.
+You MAY use lucide-react icons and native HTML form/table elements with Tailwind.
+Use bg-background, text-foreground, bg-card — NEVER hardcode text-black, bg-black, or bg-white on root containers (breaks buttons).
+
+Output: { "label": "Built …", "patches": [{ "relativePath": "app/page.tsx", "content": "full file" }] }
+Single patch only.`;
 
 const SCAFFOLD_PAGES_SYSTEM = `You are Monora Code Agent adding EXTRA PAGES to a scaffolded Next.js 15 site.
 The home page (app/page.tsx) already exists. Add only additional routes the user needs.
@@ -70,7 +95,40 @@ const EDIT_MAX_TOKENS = 8192;
 const SCAFFOLD_CORE_MAX_TOKENS = 12_288;
 const SCAFFOLD_PAGES_MAX_TOKENS = 12_288;
 
-export { gatherHeuristicFileContext as gatherFileContext } from "../memory/heuristicFileContext.js";
+const COLOR_EDIT_SYSTEM = `You are Monora Code Agent applying a COLOR / STYLE change to an existing Next.js site.
+
+The user wants visible color changes. Output JSON patches for app/page.tsx (required) and optionally other app/**/*.tsx files.
+
+Rules:
+1. Fulfill the user's request — theme-wide OR specific elements (header, sidebar, buttons, background, table, etc.)
+2. Replace hardcoded Tailwind grays/blues (bg-gray-50, text-gray-700, border-gray-300, bg-white) with theme tokens:
+   bg-primary, text-primary, text-primary-foreground, bg-background, text-foreground, border-border, bg-accent
+3. For primary/theme color changes, use bg-primary / text-primary on buttons, links, accents, and headers
+4. Do NOT patch app/globals.css or app/layout.tsx — theme CSS variables are updated separately
+5. Each patch is the COMPLETE file content
+6. Only import @/components/ui/button and @/components/ui/card
+7. patches must be non-empty`;
+
+async function runColorEditAgent(input: CodeAgentInput): Promise<CodeAgentResult> {
+  const { context: fileContext, meta } = await gatherMemoryFileContext(input.outputDir, input.prompt);
+  if (meta.source === "memory") {
+    console.log(
+      `[memory] color edit context: ${meta.selectedFiles}/${meta.totalFiles} files, ${meta.latencyMs}ms`,
+    );
+  }
+
+  const primary = parseColorFromPrompt(input.prompt);
+  const colorHint = primary ? `\nTarget primary/theme color: ${primary}` : "";
+
+  return callCodeAgent(input, {
+    system: COLOR_EDIT_SYSTEM,
+    userText: `Apply this color change to the live site.\n\nUser request: "${input.prompt}"${colorHint}\n\n${fileContext}\n\nMake the change VISIBLY obvious in the preview.`,
+    label: "code-color-edit",
+    maxTokens: EDIT_MAX_TOKENS,
+  });
+}
+
+export { runColorEditAgent };
 
 export type CodeAgentResult = {
   label: string;
@@ -90,6 +148,9 @@ export type CodeAgentInput = {
   imageBase64?: string;
   designBrief?: LayoutIntent;
   scaffold?: boolean;
+  /** When true, build dashboard/wireframe layout from attached sketch. */
+  sketchMode?: boolean;
+  architectPlan?: string;
   onEvent?: (event: PipelineEvent) => void;
 };
 
@@ -112,6 +173,7 @@ async function callCodeAgent(
     label: string;
     maxTokens: number;
     allowEmpty?: boolean;
+    scaffoldPagesOnly?: boolean;
   },
 ): Promise<CodeAgentResult> {
   const messages: ChatMessage[] = [
@@ -128,9 +190,11 @@ async function callCodeAgent(
   });
 
   const patches = Array.isArray(result.data.patches)
-    ? result.data.patches.filter(
-        (p) => p.relativePath && p.content && !isProtectedPatchPath(p.relativePath),
-      )
+    ? result.data.patches.filter((p) => {
+        if (!p.relativePath || !p.content || isProtectedPatchPath(p.relativePath)) return false;
+        if (opts.scaffoldPagesOnly) return isScaffoldPagePatch(p.relativePath);
+        return true;
+      })
     : [];
 
   if (patches.length === 0 && !opts.allowEmpty) {
@@ -140,6 +204,7 @@ async function callCodeAgent(
   if (patches.length > 0) {
     applyFilePatches(input.outputDir, patches);
     sanitizeAppSources(input.outputDir);
+    normalizeLightShell(input.outputDir, input.designBrief?.appName);
     ensureLinkedPages(input.outputDir);
     indexProjectSources(input.outputDir);
     console.log(`[codeAgent] ${opts.label} — ${patches.length} patch(es): ${patches.map((p) => p.relativePath).join(", ")}`);
@@ -155,9 +220,33 @@ async function callCodeAgent(
 
 function needsExtraPages(prompt: string, brief?: LayoutIntent): boolean {
   const text = `${prompt} ${brief?.sections.map((s) => s.name).join(" ") ?? ""}`.toLowerCase();
-  return /\b(product|shop|store|cart|checkout|about|contact|pricing|blog|gallery|menu|catalog|order)\b/.test(
+  return /\b(product|shop|store|cart|checkout|about|contact|pricing|blog|gallery|menu|catalog|order|calendar|booking|directory|dashboard|team|room)\b/.test(
     text,
   );
+}
+
+function buildSketchUserPrompt(prompt: string, brief?: LayoutIntent, architectPlan?: string): string {
+  const sections = (brief?.sections ?? []).filter((s) => s.name !== "Implementation plan");
+  const checklist = sections
+    .map(
+      (s, i) =>
+        `${i + 1}. "${s.name}" (${s.layout}) — ${s.purpose}`,
+    )
+    .join("\n");
+
+  return `Build a dashboard page that FAITHFULLY matches the attached whiteboard sketch.
+
+User request: "${prompt}"
+
+MANDATORY — every item below must appear as a visible section heading in app/page.tsx:
+${checklist || "(read sections from the sketch image)"}
+
+Layout order from vision: ${brief?.hierarchy?.join(" → ") ?? "match the sketch"}
+
+Architect plan: ${architectPlan ?? "follow the sketch"}
+
+FORBIDDEN: generic KPI cards, "Total Users", "Recent Activity", marketing hero sections — unless they are in the sketch.
+Use sidebar + main layout if the sketch shows one. Use tables/forms/cards as specified.`;
 }
 
 async function runScaffoldAgent(input: CodeAgentInput): Promise<CodeAgentResult> {
@@ -165,18 +254,32 @@ async function runScaffoldAgent(input: CodeAgentInput): Promise<CodeAgentResult>
     ? `\nDesign brief:\n${JSON.stringify(input.designBrief, null, 2)}\n`
     : "";
 
+  const sketchMode = input.sketchMode || Boolean(input.imageBase64);
+  const coreSystem = sketchMode ? SKETCH_SCAFFOLD_CORE_SYSTEM : SCAFFOLD_CORE_SYSTEM;
+  const coreUserText = sketchMode
+    ? buildSketchUserPrompt(input.prompt, input.designBrief, input.architectPlan)
+    : `Build the core site from this request.\n\nUser request: "${input.prompt}"${brief}`;
+
   const core = await callCodeAgent(input, {
-    system: SCAFFOLD_CORE_SYSTEM,
-    userText: `Build the core site from this request.\n\nUser request: "${input.prompt}"${brief}`,
-    label: "code-scaffold-core",
+    system: coreSystem,
+    userText: coreUserText,
+    label: sketchMode ? "code-scaffold-sketch" : "code-scaffold-core",
     maxTokens: SCAFFOLD_CORE_MAX_TOKENS,
+    scaffoldPagesOnly: true,
   });
+
+  restoreScaffoldShell(
+    input.outputDir,
+    input.designBrief?.appName || "Site",
+    input.designBrief,
+  );
 
   let totalLatency = core.latencyMs;
   let allPatches = [...core.patches];
   let label = core.label;
 
-  if (needsExtraPages(input.prompt, input.designBrief)) {
+  // Sketch dashboards stay on one page; only add routes for explicit multi-page shops etc.
+  if (!sketchMode && needsExtraPages(input.prompt, input.designBrief)) {
     const { context: fileContext, meta } = await gatherMemoryFileContext(input.outputDir, input.prompt);
     if (meta.source === "memory") {
       console.log(
@@ -189,6 +292,7 @@ async function runScaffoldAgent(input: CodeAgentInput): Promise<CodeAgentResult>
       label: "code-scaffold-pages",
       maxTokens: SCAFFOLD_PAGES_MAX_TOKENS,
       allowEmpty: true,
+      scaffoldPagesOnly: true,
     });
     totalLatency += pages.latencyMs;
     allPatches = [...allPatches, ...pages.patches];

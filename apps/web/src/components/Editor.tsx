@@ -15,6 +15,7 @@ import { PreparingMessage } from "./PreparingMessage";
 import { ProjectSidebar } from "./ProjectSidebar";
 import { Scrubber } from "./Scrubber";
 import { SettingsPanel } from "./SettingsPanel";
+import { compressImageFile } from "../imageUtils";
 
 type PipelineStepStatus = "idle" | "running" | "done" | "cached";
 
@@ -695,12 +696,12 @@ export function Editor() {
       setImageData(null);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result;
-      if (typeof result === "string") setImageData(result);
-    };
-    reader.readAsDataURL(file);
+    void compressImageFile(file)
+      .then((dataUrl) => setImageData(dataUrl))
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "Could not read image");
+        setImageData(null);
+      });
   }
 
   async function executeGenerate(submittedPrompt: string, emptyCanvas: boolean) {

@@ -1,14 +1,28 @@
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createEmptyAppModel } from "@monora/core";
+import { renderThemeCss } from "@monora/codegen";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE_COMPONENTS = join(__dirname, "../../../../packages/codegen/src/template/components");
 
 const ALLOWED_UI = new Set(["button.tsx", "card.tsx"]);
 
+/** Theme + layout shell — code agent must not overwrite these during scaffold. */
+export function isShellPatchPath(relativePath: string): boolean {
+  const norm = relativePath.replace(/^\/+/, "").replace(/\\/g, "/");
+  return norm === "app/globals.css" || norm === "app/layout.tsx";
+}
+
+/** Scaffold patches may only touch page routes — shell files come from the template. */
+export function isScaffoldPagePatch(relativePath: string): boolean {
+  const norm = relativePath.replace(/^\/+/, "").replace(/\\/g, "/");
+  return norm === "app/page.tsx" || /^app\/[^/]+\/page\.tsx$/.test(norm);
+}
 /** Paths the code agent must never patch — template is restored after each run. */
 export function isProtectedPatchPath(relativePath: string): boolean {
+  if (isShellPatchPath(relativePath)) return true;
   const norm = relativePath.replace(/^\/+/, "").replace(/\\/g, "/");
   if (norm.startsWith("components/")) return true;
   if (norm === "package.json" || norm === "package-lock.json") return true;
@@ -55,9 +69,30 @@ function stripInvalidImports(src: string): string {
   return out;
 }
 
+/** Restore globals.css if the LLM stripped @tailwind directives (breaks all Tailwind classes). */
+export function ensureTailwindGlobals(outputDir: string): void {
+  const globalsPath = join(outputDir, "app/globals.css");
+  if (!existsSync(globalsPath)) return;
+  const src = readFileSync(globalsPath, "utf8");
+  if (/@tailwind\s+base/.test(src)) return;
+
+  const stub = createEmptyAppModel("temp", "temp");
+  try {
+    const modelPath = join(outputDir, "lib/model.json");
+    const model = JSON.parse(readFileSync(modelPath, "utf8")) as { theme?: typeof stub.theme };
+    if (model.theme) stub.theme = { ...stub.theme, ...model.theme };
+  } catch {
+    /* use defaults */
+  }
+
+  writeFileSync(globalsPath, renderThemeCss(stub), "utf8");
+  console.log("[sanitize] restored Tailwind directives in app/globals.css");
+}
+
 /** Remove imports/usages of components that don't exist in the template. */
 export function sanitizeAppSources(outputDir: string): void {
   resyncTemplateComponents(outputDir);
+  ensureTailwindGlobals(outputDir);
 
   const appDir = join(outputDir, "app");
   if (!existsSync(appDir)) return;

@@ -463,6 +463,77 @@ export function coerceAppBlueprint(raw: unknown, local: AppBlueprint): AppBluepr
   return local;
 }
 
+/** Prefer LLM vision output when a sketch/image was analyzed (don't replace with text templates). */
+export function preferVisionLayoutIntent(vision: LayoutIntent, local: LayoutIntent): LayoutIntent {
+  const hasGoodVision =
+    vision.sections.length >= 2 &&
+    vision.appName.trim().length >= 3 &&
+    !/^(my app|untitled|demo|app|application)$/i.test(vision.appName.trim());
+
+  if (!hasGoodVision) return mergeLayoutIntent(vision, local);
+
+  return {
+    appName: vision.appName,
+    sections: vision.sections.map((s, i) => ({
+      name: s.name || local.sections[i]?.name || `Section ${i + 1}`,
+      purpose: s.purpose.length >= 10 ? s.purpose : local.sections[i]?.purpose || s.purpose,
+      layout: s.layout || local.sections[i]?.layout || "grid",
+    })),
+    colors: {
+      primary:
+        vision.colors.primary?.startsWith("#") && vision.colors.primary.length >= 4
+          ? vision.colors.primary
+          : local.colors.primary,
+      background: vision.colors.background || local.colors.background,
+      text: vision.colors.text || local.colors.text,
+    },
+    hierarchy: vision.hierarchy.length > 2 ? vision.hierarchy : local.hierarchy,
+  };
+}
+
+/** Sketch mode: trust vision output almost entirely — never substitute generic HR/SaaS templates. */
+export function sketchLayoutIntent(vision: LayoutIntent, prompt: string): LayoutIntent {
+  const fallbackName = analyzePrompt(prompt).appName;
+  const appName =
+    vision.appName.trim().length >= 3 &&
+    !/^(my app|untitled|demo|app|application)$/i.test(vision.appName.trim())
+      ? vision.appName.trim()
+      : fallbackName;
+
+  const sections =
+    vision.sections.length > 0
+      ? vision.sections.map((s, i) => ({
+          name: s.name?.trim() || `Section ${i + 1}`,
+          purpose: s.purpose?.trim() || `Region ${i + 1} from the sketch`,
+          layout: s.layout?.trim() || "grid",
+        }))
+      : [{ name: "Main content", purpose: "Primary content area from the attached sketch", layout: "grid" }];
+
+  return {
+    appName,
+    sections,
+    colors: {
+      primary: vision.colors.primary?.startsWith("#") ? vision.colors.primary : "#2563eb",
+      background: vision.colors.background || "#ffffff",
+      text: vision.colors.text || "#0f172a",
+    },
+    hierarchy:
+      vision.hierarchy.length > 0
+        ? vision.hierarchy
+        : ["header", "sidebar", ...sections.map((s) => s.name.toLowerCase())],
+  };
+}
+
+export function minimalLayoutIntent(prompt: string): LayoutIntent {
+  const analyzed = analyzePrompt(prompt);
+  return {
+    appName: analyzed.appName,
+    sections: [],
+    colors: analyzed.colors,
+    hierarchy: [],
+  };
+}
+
 /** Prefer local analysis when LLM output looks generic or empty. */
 export function mergeLayoutIntent(llm: LayoutIntent, local: LayoutIntent): LayoutIntent {
   const genericName = /^(my app|untitled|demo|app|application)$/i.test(llm.appName.trim());

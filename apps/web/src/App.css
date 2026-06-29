@@ -1000,18 +1000,68 @@
   opacity: 0.6;
 }
 
+.composer-input-wrap.has-attachment .composer-input {
+  padding-right: 34px;
+}
+
 .composer-attachment-clear {
   position: absolute;
   right: 4px;
-  width: 22px;
-  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.7);
-  font-size: 14px;
-  line-height: 1;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.composer-attachment-clear:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.22);
+  color: #fecaca;
+}
+
+.composer-attachment-clear:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.composer-attachment-icon {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.composer-attachment-icon--remove {
+  position: absolute;
+  opacity: 0;
+  transform: scale(0.85);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.composer-attachment-icon--image {
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.composer-attachment-clear:hover:not(:disabled) .composer-attachment-icon--image {
+  opacity: 0;
+  transform: scale(0.85);
+}
+
+.composer-attachment-clear:hover:not(:disabled) .composer-attachment-icon--remove {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .composer-icon,

@@ -185,7 +185,7 @@ export function Composer({
         </svg>
       </button>
 
-      <div className="composer-input-wrap">
+      <div className={`composer-input-wrap${hasImage ? " has-attachment" : ""}`}>
         <textarea
           ref={inputRef}
           className="composer-input"
@@ -208,7 +208,14 @@ export function Composer({
             onClick={onRemoveImage}
             disabled={busy}
           >
-            ×
+            <svg className="composer-attachment-icon composer-attachment-icon--image" viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="3.5" y="4.5" width="13" height="11" rx="1.5" />
+              <circle cx="7.5" cy="8.5" r="1.25" />
+              <path d="m5 14 4-3.5 2.5 2 3-2.5 4.5 4" />
+            </svg>
+            <svg className="composer-attachment-icon composer-attachment-icon--remove" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M6 6l8 8M14 6l-8 8" />
+            </svg>
           </button>
         ) : null}
       </div>

@@ -11,7 +11,7 @@ import {
   cerebrasChat,
   type ChatMessage,
 } from "../llm/cerebras.js";
-import { runCodeAgent } from "./codeAgent.js";
+import { runCodeAgent, runColorEditAgent } from "./codeAgent.js";
 import { patchThemeInFiles, stubModelFromRoutes } from "./fileBuilder.js";
 import { generateNextApp } from "@monora/codegen";
 import { verifyAndFixFileBuild } from "../preview/verifyFileBuild.js";
@@ -20,12 +20,16 @@ import {
   changesFromEditIntent,
   detectEditIntent,
   editStepLabel,
+  isColorChangePrompt,
   isThemeOnlyEdit,
+  parseColorFromPrompt,
 } from "./promptEdits.js";
 import {
   analyzePrompt,
   analyzedToLayoutIntent,
   mergeLayoutIntent,
+  minimalLayoutIntent,
+  sketchLayoutIntent,
 } from "./promptAnalyzer.js";
 import {
   cacheEffect,
@@ -54,6 +58,22 @@ Each section needs a detailed purpose sentence (20+ chars) and layout: "grid", "
 colors: distinctive hex primary, soft background, readable text — match the domain mood.
 hierarchy: ordered list of page regions. Output JSON only.`;
 
+const SKETCH_VISION_SYSTEM = `You are VisionAgent for Monora. The user attached a WHITEBOARD SKETCH, wireframe, or screenshot.
+Your job is to read the IMAGE and extract layoutIntent that FAITHFULLY matches what is drawn — not a generic template.
+
+Rules:
+1. Read every visible label, box, table header, nav item, and button text in the image
+2. appName: use the title/header from the sketch (e.g. "HR Team Portal"), or infer from the prompt
+3. sections: one entry per distinct region in the sketch (sidebar items, tables, forms, calendars, card grids)
+   - Use the EXACT names written on the sketch (e.g. "Upcoming Bookings", "Book a Room", "Team Directory")
+   - purpose: describe what that region contains based on what you see (columns, fields, cards)
+   - layout: "table" for grids/tables, "form" for input areas, "grid" for card layouts
+4. hierarchy: describe spatial structure top-to-bottom (e.g. "top header bar", "left sidebar", "main bookings table", "team cards", "booking form", "calendar")
+5. colors: infer from sketch if colored markers used; else professional defaults for the domain
+6. Do NOT invent sections that are not in the sketch. Do NOT use generic SaaS section names unless they appear in the image.
+
+Output layoutIntent JSON only.`;
+
 const INCREMENTAL_VISION_SYSTEM = (siteName: string) => `You are VisionAgent for Monora. The user wants to EDIT an existing site named "${siteName}".
 Extract layoutIntent for ONLY what they asked to add or change.
 CRITICAL: appName MUST remain "${siteName}" — do NOT rename the site unless the user explicitly asks.
@@ -65,18 +85,31 @@ Read their prompt and the layoutIntent, then output a concise implementation pla
 what pages/sections to create, key UI elements, tone, and any technical notes for the code agent.
 Be specific to their request — not a generic template. Plain text only, no JSON.`;
 
+const SKETCH_ARCHITECT_SYSTEM = `You are ArchitectAgent for Monora. The user provided a whiteboard sketch or wireframe image.
+Write a concrete implementation plan (3-5 sentences) for the Code Agent to reproduce the sketch faithfully:
+- Layout structure (sidebar + main? top nav? single dashboard page?)
+- Each section from the sketch with UI type (table columns, form fields, card grid, calendar)
+- Navigation items and where they link
+- Visual tone (internal tool, not marketing landing page)
+Tell the code agent to match the sketch labels and section arrangement — NOT a generic hero landing page.`;
+
 async function runArchitectBrief(
   input: PipelineInput,
   layoutIntent: LayoutIntent,
+  opts?: { sketchMode?: boolean },
 ): Promise<AgentMeta & { plan: string }> {
   input.onEvent?.({ type: "agent:start", role: "architect" });
 
   try {
+    const system = opts?.sketchMode ? SKETCH_ARCHITECT_SYSTEM : ARCHITECT_SYSTEM;
     const messages: ChatMessage[] = [
-      { role: "system", content: ARCHITECT_SYSTEM },
+      { role: "system", content: system },
       {
         role: "user",
-        content: `User prompt: "${input.prompt}"\n\nLayout intent:\n${JSON.stringify(layoutIntent, null, 2)}\n\nOutput implementation plan.`,
+        content: buildUserContent(
+          `User prompt: "${input.prompt}"\n\nLayout intent:\n${JSON.stringify(layoutIntent, null, 2)}\n\nOutput implementation plan.`,
+          opts?.sketchMode ? input.imageBase64 : undefined,
+        ),
       },
     ];
 
@@ -117,7 +150,7 @@ async function runCodeAgentStep(
   snapDir: string,
   layoutIntent: LayoutIntent,
   architectPlan: string,
-  opts: { scaffold?: boolean },
+  opts: { scaffold?: boolean; sketchMode?: boolean },
 ): Promise<AgentMeta & { label: string }> {
   const brief: LayoutIntent = {
     ...layoutIntent,
@@ -137,7 +170,9 @@ async function runCodeAgentStep(
     outputDir: snapDir,
     imageBase64: input.imageBase64,
     designBrief: brief,
+    architectPlan,
     scaffold: opts.scaffold,
+    sketchMode: opts.sketchMode,
     onEvent: input.onEvent,
   });
 
@@ -203,35 +238,40 @@ function siteExistsAtStep(projectId: string, stepId: number): boolean {
 async function runVision(
   input: PipelineInput,
   localIntent: LayoutIntent,
-  opts?: { preserveSiteName?: string },
+  opts?: { preserveSiteName?: string; sketchMode?: boolean },
 ): Promise<AgentMeta & { layoutIntent: LayoutIntent }> {
   input.onEvent?.({ type: "agent:start", role: "vision" });
 
   const system = opts?.preserveSiteName
     ? INCREMENTAL_VISION_SYSTEM(opts.preserveSiteName)
-    : VISION_SYSTEM;
+    : opts?.sketchMode
+      ? SKETCH_VISION_SYSTEM
+      : VISION_SYSTEM;
+
+  const hintText = opts?.sketchMode
+    ? `User prompt: "${input.prompt}"\n\nIf the image is unclear, fallback hint:\n${JSON.stringify(localIntent, null, 2)}\n\nRead the attached sketch and output layoutIntent JSON.`
+    : `User prompt: "${input.prompt}"\n\nLocal analysis hint (use or improve):\n${JSON.stringify(localIntent, null, 2)}\n\nOutput layoutIntent JSON.`;
 
   try {
     const messages: ChatMessage[] = [
       { role: "system", content: system },
       {
         role: "user",
-        content: buildUserContent(
-          `User prompt: "${input.prompt}"\n\nLocal analysis hint (use or improve):\n${JSON.stringify(localIntent, null, 2)}\n\nOutput layoutIntent JSON.`,
-          input.imageBase64,
-        ),
+        content: buildUserContent(hintText, input.imageBase64),
       },
     ];
 
     const result = await cerebrasChat<LayoutIntent>({
       apiKey: input.apiKey,
       messages,
-      label: "vision",
+      label: opts?.sketchMode ? "vision-sketch" : "vision",
       schema: { name: "LayoutIntent", schema: LAYOUT_INTENT_JSON_SCHEMA as Record<string, unknown> },
     });
 
     const parsed = LayoutIntentSchema.parse(result.data);
-    let layoutIntent = mergeLayoutIntent(parsed, localIntent);
+    let layoutIntent = opts?.sketchMode
+      ? sketchLayoutIntent(parsed, input.prompt)
+      : mergeLayoutIntent(parsed, localIntent);
     if (opts?.preserveSiteName) {
       layoutIntent = { ...layoutIntent, appName: opts.preserveSiteName };
     }
@@ -244,6 +284,13 @@ async function runVision(
       timeInfo: result.timeInfo,
     };
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (opts?.sketchMode) {
+      console.error("[pipeline] vision failed on sketch:", message);
+      throw new Error(
+        `Could not read the attached sketch (${message}). Try a clearer photo or a smaller image.`,
+      );
+    }
     console.warn("[pipeline] vision failed, using local analysis:", err);
     input.onEvent?.({ type: "agent:done", role: "vision", latencyMs: 0 });
     const layoutIntent = opts?.preserveSiteName
@@ -323,16 +370,18 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   if (!currentModel) throw new Error("Project or step not found");
 
   const hasExistingSite = siteExistsAtStep(input.projectId, baseStep);
-  const fullRebuild = isFullRebuildPrompt(input.prompt);
+  const sketchMode = Boolean(input.imageBase64);
+  const fullRebuild = isFullRebuildPrompt(input.prompt) || sketchMode;
   const analyzed = analyzePrompt(input.prompt);
 
-  // Follow-up → Vision → Architect plan → Code Agent (direct file edits) → verify build
+  // Follow-up edits (no sketch) → Vision → Architect → Code Agent patch
   if (hasExistingSite && !fullRebuild) {
     const baseSnapDir = getStepSnapshotDir(input.projectId, baseStep);
     const siteName = readSiteName(baseSnapDir);
     const currentModelStub = getModelAtStep(input.projectId, baseStep)!;
 
     const intent = detectEditIntent(input.prompt, currentModelStub, { fromStep: input.fromStep });
+
     if (isThemeOnlyEdit(intent)) {
       const changes = changesFromEditIntent(intent, currentModelStub);
       if (changes.length > 0) {
@@ -357,11 +406,60 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       }
     }
 
+    if (intent.kind === "recolor" || isColorChangePrompt(input.prompt)) {
+      const primary =
+        intent.kind === "recolor" ? intent.primary : parseColorFromPrompt(input.prompt) ?? undefined;
+      console.log(`[pipeline] color edit — primary=${primary ?? "unspecified"}`);
+
+      input.onEvent?.({ type: "agent:start", role: "vision" });
+      input.onEvent?.({ type: "agent:done", role: "vision", latencyMs: 0 });
+      input.onEvent?.({ type: "agent:start", role: "architect" });
+      input.onEvent?.({ type: "agent:done", role: "architect", latencyMs: 0 });
+
+      return commitFileStep(
+        input,
+        baseStep,
+        head,
+        primary ? `Theme → ${primary}` : editStepLabel(intent, input.prompt, currentModelStub),
+        [
+          { role: "vision", latencyMs: 0, reused: false },
+          { role: "architect", latencyMs: 0, reused: false },
+        ],
+        async (snapDir, stepId) => {
+          if (primary) patchThemeInFiles(snapDir, { primary });
+          input.onEvent?.({ type: "agent:start", role: "builder" });
+          const built = await runColorEditAgent({
+            apiKey: input.apiKey,
+            prompt: input.prompt,
+            outputDir: snapDir,
+            onEvent: input.onEvent,
+          });
+          await verifyAndFixFileBuild({
+            outputDir: snapDir,
+            apiKey: input.apiKey,
+            onEvent: input.onEvent,
+          });
+          input.onEvent?.({ type: "agent:done", role: "builder", latencyMs: built.latencyMs });
+          insertReceipt(stepId, input.projectId, "builder", true, "BUILDER_DONE", built.label, {
+            latencyMs: built.latencyMs,
+            usage: built.usage,
+          });
+          return {
+            ...currentModelStub,
+            theme: primary ? { ...currentModelStub.theme, primary } : currentModelStub.theme,
+          };
+        },
+      );
+    }
+
     const localIntent = analyzedToLayoutIntent(analyzed);
     localIntent.appName = siteName;
 
-    const vision = await runVision(input, localIntent, { preserveSiteName: siteName });
-    const architect = await runArchitectBrief(input, vision.layoutIntent);
+    const vision = await runVision(input, localIntent, {
+      preserveSiteName: siteName,
+      sketchMode: false,
+    });
+    const architect = await runArchitectBrief(input, vision.layoutIntent, { sketchMode: false });
 
     return commitFileStep(
       input,
@@ -387,6 +485,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       async (snapDir, stepId) => {
         const built = await runCodeAgentStep(input, snapDir, vision.layoutIntent, architect.plan, {
           scaffold: false,
+          sketchMode: false,
         });
         insertReceipt(
           stepId,
@@ -402,11 +501,15 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     );
   }
 
-  // First build or rebuild → Vision → Architect plan → Code Agent scaffold → verify build
-  const localIntent = analyzedToLayoutIntent(analyzed);
+  // First build, full rebuild, or sketch upload → scaffold page from vision
+  const localIntent = sketchMode ? minimalLayoutIntent(input.prompt) : analyzedToLayoutIntent(analyzed);
 
-  const vision = await runVision(input, localIntent);
-  const architect = await runArchitectBrief(input, vision.layoutIntent);
+  const vision = await runVision(input, localIntent, { sketchMode });
+  const architect = await runArchitectBrief(input, vision.layoutIntent, { sketchMode });
+
+  console.log(
+    `[pipeline] sketch=${sketchMode} layoutIntent sections: ${vision.layoutIntent.sections.map((s) => s.name).join(", ")}`,
+  );
 
   return commitFileStep(
     input,
@@ -433,6 +536,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       ensureScaffold(snapDir, input.projectId);
       const built = await runCodeAgentStep(input, snapDir, vision.layoutIntent, architect.plan, {
         scaffold: true,
+        sketchMode,
       });
       insertReceipt(
         stepId,

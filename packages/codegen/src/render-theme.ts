@@ -59,24 +59,6 @@ export function renderThemeCss(model: AppModel): string {
     --font-sans: ${font.includes("Inter") ? font : `"Inter", ${font}`};
   }
 
-  .dark {
-    --background: #09090b;
-    --foreground: #fafafa;
-    --card: 240 10% 4%;
-    --card-foreground: #fafafa;
-    --primary: ${primaryHsl};
-    --primary-foreground: 0 0% 100%;
-    --secondary: 240 4% 16%;
-    --secondary-foreground: #fafafa;
-    --muted: 240 4% 16%;
-    --muted-foreground: 240 5% 65%;
-    --accent: 240 4% 16%;
-    --accent-foreground: #fafafa;
-    --border: 240 4% 16%;
-    --input: 240 4% 16%;
-    --ring: ${primaryHsl};
-  }
-
   * {
     @apply border-border;
   }
@@ -96,14 +78,9 @@ export function renderThemeCss(model: AppModel): string {
 }
 
 export function renderLayoutTsx(model: AppModel): string {
-  const themeToggleImport = model.theme.darkMode
-    ? `import { ThemeToggle } from "@/components/theme-toggle";\n`
-    : "";
-
   return `import type { Metadata } from "next";
 import { Inter } from "next/font/google";
-import { ThemeProvider } from "@/components/theme-provider";
-${themeToggleImport}import "./globals.css";
+import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -114,11 +91,9 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={\`\${inter.variable} min-h-screen font-sans antialiased\`}>
-        <ThemeProvider>
-          <div className="flex min-h-screen flex-col">{children}</div>
-        </ThemeProvider>
+    <html lang="en" className="light">
+      <body className={\`\${inter.variable} min-h-screen font-sans antialiased bg-background text-foreground\`}>
+        {children}
       </body>
     </html>
   );

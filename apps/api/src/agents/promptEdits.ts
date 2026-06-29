@@ -46,7 +46,10 @@ const RENAME_RE =
   /\b(change|rename|update|set)\s+(?:the\s+)?(?:(?:site|app|page|store|shop)\s+)?name\b|\bcall\s+it\b|\bname\s+(?:it|this)\b/i;
 
 const RECOLOR_RE =
-  /\b(change|make|set|switch)\s+(?:the\s+)?(?:(?:theme|primary)\s+)?colou?r\b|\bcolou?r\s+to\b|\bmake\s+it\s+(?:red|green|blue|purple|orange|pink|teal|black|white|gray|grey|navy|crimson|emerald|amber|yellow|cyan|violet)\b/i;
+  /\b(change|make|set|switch|turn|update|use)\s+(?:the\s+)?(?:(?:theme|primary|accent)\s+)?colou?r\b|\bcolou?r\s+(?:of|to)\b|\bmake\s+it\s+(?:red|green|blue|purple|orange|pink|teal|black|white|gray|grey|navy|crimson|emerald|amber|yellow|cyan|violet)\b|\b(?:red|green|blue|purple|orange|pink|teal|navy|crimson|emerald|amber|yellow|cyan|violet)\s+(?:theme|accent|buttons?|header|sidebar|background)\b/i;
+
+const COLOR_CHANGE_RE =
+  /\b(change|make|set|switch|turn|update|use)\b[\s\S]{0,40}\b(colou?r|colour|hue|shade)\b|\b(colou?r|colour)\b[\s\S]{0,40}\b(to|of)\b/i;
 
 export function parseColorFromPrompt(prompt: string): string | null {
   const hex = prompt.match(/#([0-9a-fA-F]{6})\b/);
@@ -58,9 +61,19 @@ export function parseColorFromPrompt(prompt: string): string | null {
   if (toNamed) return COLOR_WORDS[toNamed[1]!.toLowerCase()] ?? null;
 
   const makeIt = prompt.match(
-    /\bmake\s+it\s+(red|green|blue|purple|orange|pink|teal|black|white|gray|grey|navy|crimson|emerald|amber|yellow|cyan|violet)\b/i,
+    /\bmake\s+(?:it|the\s+(?:site|app|header|buttons?|sidebar|theme))?\s*(red|green|blue|purple|orange|pink|teal|black|white|gray|grey|navy|crimson|emerald|amber|yellow|cyan|violet)\b/i,
   );
   if (makeIt) return COLOR_WORDS[makeIt[1]!.toLowerCase()] ?? null;
+
+  const useColor = prompt.match(
+    /\buse\s+(red|green|blue|purple|orange|pink|teal|black|white|gray|grey|navy|crimson|emerald|amber|yellow|cyan|violet)\b/i,
+  );
+  if (useColor) return COLOR_WORDS[useColor[1]!.toLowerCase()] ?? null;
+
+  const namedTheme = prompt.match(
+    /\b(red|green|blue|purple|orange|pink|teal|black|white|gray|grey|navy|crimson|emerald|amber|yellow|cyan|violet)\s+(?:theme|color scheme|palette)\b/i,
+  );
+  if (namedTheme) return COLOR_WORDS[namedTheme[1]!.toLowerCase()] ?? null;
 
   const changeTo = prompt.match(
     /\bchange\s+(?:the\s+)?colou?r\s+to\s+(red|green|blue|purple|orange|pink|teal|black|white|gray|grey|navy|crimson|emerald|amber|yellow|cyan|violet)\b/i,
@@ -141,6 +154,10 @@ export function extractRenameTarget(prompt: string, currentName: string): string
   if (quoted) return capitalize(quoted[1]!);
 
   return null;
+}
+
+export function isColorChangePrompt(prompt: string): boolean {
+  return COLOR_CHANGE_RE.test(prompt) || RECOLOR_RE.test(prompt) || parseColorFromPrompt(prompt) !== null;
 }
 
 export function detectEditIntent(prompt: string, model: AppModel, _opts?: { fromStep?: number }): EditIntent {
@@ -288,7 +305,7 @@ export function editStepLabel(intent: EditIntent, prompt: string, model: AppMode
 }
 
 export function isThemeOnlyEdit(intent: EditIntent): boolean {
-  return intent.kind === "recolor" || intent.kind === "darkMode";
+  return intent.kind === "darkMode";
 }
 
 /** @deprecated Use isThemeOnlyEdit — structural edits go through Vision → Architect → Builder */

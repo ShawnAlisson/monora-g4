@@ -244,8 +244,9 @@ projectRoutes.post("/:id/generate", async (c) => {
   }
 
   const body = GenerateRequestSchema.parse(await c.req.json());
+  const imageChars = body.imageBase64?.length ?? 0;
   console.log(
-    `[api] POST /projects/${projectId}/generate fromStep=${body.fromStep ?? "head"} — "${body.prompt.slice(0, 60)}…"`,
+    `[api] POST /projects/${projectId}/generate fromStep=${body.fromStep ?? "head"} image=${imageChars > 0 ? `${Math.round(imageChars / 1024)}KB` : "none"} — "${body.prompt.slice(0, 60)}…"`,
   );
   const onEvent = (event: Parameters<typeof emitProjectEvent>[1]) => emitProjectEvent(projectId, event);
 
