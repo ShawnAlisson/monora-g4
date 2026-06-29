@@ -28,7 +28,7 @@ Built for the Cerebras + Google DeepMind Gemma 4 Hackathon.
 ### Install & run
 
 ```bash
-git clone https://github.com/ShawnAlisson/monora.git
+git clone https://github.com/ShawnAlisson/monora-g4.git
 cd monora
 pnpm install
 cp .env.example .env
