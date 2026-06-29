@@ -1,0 +1,25 @@
+{
+  "name": "@monora/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.0.4",
+    "@monora/codegen": "workspace:*",
+    "@monora/compiler": "workspace:*",
+    "@monora/core": "workspace:*",
+    "@monora/gate": "workspace:*",
+    "codebase-memory-mcp": "0.8.1",
+    "dotenv": "17.4.2",
+    "hono": "4.12.25",
+    "tsx": "4.22.4",
+    "zod": "3.25.75"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.2",
+    "typescript": "6.0.3"
+  }
+}

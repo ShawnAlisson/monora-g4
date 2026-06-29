@@ -1,0 +1,14 @@
+{
+  "name": "monora",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/free-dev-ports.mjs && concurrently -n api,web -c blue,magenta \"pnpm --filter @monora/api dev\" \"pnpm --filter @monora/web dev\"",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "10.0.3",
+    "typescript": "6.0.3"
+  },
+  "packageManager": "pnpm@9.15.0"
+}
