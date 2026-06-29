@@ -47,15 +47,6 @@ Open **http://localhost:5173**. API runs on **http://localhost:8787**.
 
 User keys always override the server default. Keys are never displayed after save — safe for demos and screen recordings.
 
-## Demo workflow
-
-1. Create a new project
-2. Upload a whiteboard photo or dashboard screenshot
-3. Prompt: *"Build this as an internal HR booking tool"*
-4. Watch Vision → Architect → Builder complete in seconds
-5. Scrub the timeline to rewind versions
-6. Open Benchmark to compare Cerebras vs GPU latency
-
 ## Architecture
 
 ```
@@ -89,7 +80,7 @@ Optional — benchmark panel GPU comparison:
 MODAL_BASE_URL=https://your-workspace--gemma-serve.us-west.modal.direct
 MODAL_TOKEN_ID=wk-...
 MODAL_TOKEN_SECRET=ws-...
-MODAL_MODEL=google/gemma-2-27b-it
+MODAL_MODEL=google/gemma-4-31B-it
 ```
 
 ## Scripts
